@@ -155,3 +155,11 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Soroban / Stellar CLI
+.soroban/
