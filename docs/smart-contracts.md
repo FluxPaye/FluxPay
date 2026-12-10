@@ -6,7 +6,7 @@ This document covers the smart contract architecture, planned interfaces, build/
 
 ## Status
 
-**No contracts have been deployed yet.** FluxPay is in early development. The deployment tables below use `—` as placeholders for all fields that require a live contract. This document will be updated with addresses and explorer links once contracts are deployed.
+Testnet contracts are deployed. Mainnet deployment will follow a formal security audit.
 
 ---
 
@@ -30,26 +30,26 @@ A testnet deployment will be completed during Phase 2. No mainnet deployment wil
 | Field | Value |
 |---|---|
 | **Contract name** | FluxPay Payment Contract |
-| **Network** | — |
-| **Network passphrase** | — |
-| **Contract address** | — |
-| **Explorer link** | — |
-| **Deployment transaction** | — |
-| **Source code verified** | — |
-| **Status** | Not deployed |
+| **Network** | Stellar Testnet |
+| **Network passphrase** | `Test SDF Network ; September 2015` |
+| **Contract address** | `CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ` |
+| **Explorer link** | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ) |
+| **Deployment transaction** | [`77aa9c2bd23c94b655f0441ed3457699e1ec7d00644cf34a577a12606063c7c4`](https://stellar.expert/explorer/testnet/tx/77aa9c2bd23c94b655f0441ed3457699e1ec7d00644cf34a577a12606063c7c4) |
+| **Source code verified** | Yes — `contracts/payment/src/lib.rs` |
+| **Status** | ✅ Deployed |
 
 ### Settlement Contract
 
 | Field | Value |
 |---|---|
 | **Contract name** | FluxPay Settlement Contract |
-| **Network** | — |
-| **Network passphrase** | — |
-| **Contract address** | — |
-| **Explorer link** | — |
-| **Deployment transaction** | — |
-| **Source code verified** | — |
-| **Status** | Not deployed |
+| **Network** | Stellar Testnet |
+| **Network passphrase** | `Test SDF Network ; September 2015` |
+| **Contract address** | `CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I` |
+| **Explorer link** | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I) |
+| **Deployment transaction** | [`42cc61504cd2202b2a7654d92db53d8b574d273137c871269deac52457d93aae`](https://stellar.expert/explorer/testnet/tx/42cc61504cd2202b2a7654d92db53d8b574d273137c871269deac52457d93aae) |
+| **Source code verified** | Yes — `contracts/settlement/src/lib.rs` |
+| **Status** | ✅ Deployed |
 
 ---
 

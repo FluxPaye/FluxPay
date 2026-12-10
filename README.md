@@ -225,12 +225,12 @@ fluxpay/
 
 | Network | Contract | Address | Explorer | Status |
 |---|---|---|---|---|
-| Stellar Testnet | Payment Contract | _Pending_ | — | Not deployed |
-| Stellar Testnet | Settlement Contract | _Pending_ | — | Not deployed |
+| Stellar Testnet | Payment Contract | `CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ` | [View](https://stellar.expert/explorer/testnet/contract/CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ) | ✅ Deployed |
+| Stellar Testnet | Settlement Contract | `CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I` | [View](https://stellar.expert/explorer/testnet/contract/CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I) | ✅ Deployed |
 | Stellar Mainnet | Payment Contract | _Pending_ | — | Not deployed |
 | Stellar Mainnet | Settlement Contract | _Pending_ | — | Not deployed |
 
-Contracts will be deployed to testnet during Phase 2 development. This table will be updated with live addresses and explorer links.
+Testnet contracts are live. Mainnet deployment will follow a formal security audit.
 
 Smart contract details are in [docs/smart-contracts.md](docs/smart-contracts.md).
 
@@ -244,13 +244,13 @@ Smart contract details are in [docs/smart-contracts.md](docs/smart-contracts.md)
 |---|---|
 | Project architecture | Planned |
 | Repository structure | Initial setup |
-| Soroban smart contracts | Not started |
+| Soroban smart contracts | ✅ Implemented and deployed to testnet |
 | Stellar integration (StellarService) | Not started |
 | WhatsApp bot and webhook handler | Not started |
 | MongoDB models | Not started |
 | Backend API layer | Not started |
 | Automated tests | Not started |
-| Testnet deployment | Not deployed |
+| Testnet deployment | ✅ Deployed |
 | Mainnet deployment | Not deployed |
 
 ---
