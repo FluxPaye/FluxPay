@@ -35,7 +35,7 @@ A testnet deployment will be completed during Phase 2. No mainnet deployment wil
 | **Contract address** | `CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ` |
 | **Explorer link** | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CCQDZSMZFW5DMA4ZEL7KVKVAM52PCNEPY3IQUU35FHJGRLL7NRH4RTXQ) |
 | **Deployment transaction** | [`77aa9c2bd23c94b655f0441ed3457699e1ec7d00644cf34a577a12606063c7c4`](https://stellar.expert/explorer/testnet/tx/77aa9c2bd23c94b655f0441ed3457699e1ec7d00644cf34a577a12606063c7c4) |
-| **Source code verified** | Yes — `contracts/payment/src/lib.rs` |
+| **Source code verified** | Yes — `packages/contracts/payment/src/lib.rs` |
 | **Status** | ✅ Deployed |
 
 ### Settlement Contract
@@ -48,7 +48,7 @@ A testnet deployment will be completed during Phase 2. No mainnet deployment wil
 | **Contract address** | `CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I` |
 | **Explorer link** | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CAQFEFUO47QGF7F5V2HHFNOAQXCVUBFJETSAFIZ2PFS5WQZ7USTXQF3I) |
 | **Deployment transaction** | [`42cc61504cd2202b2a7654d92db53d8b574d273137c871269deac52457d93aae`](https://stellar.expert/explorer/testnet/tx/42cc61504cd2202b2a7654d92db53d8b574d273137c871269deac52457d93aae) |
-| **Source code verified** | Yes — `contracts/settlement/src/lib.rs` |
+| **Source code verified** | Yes — `packages/contracts/settlement/src/lib.rs` |
 | **Status** | ✅ Deployed |
 
 ---
@@ -145,7 +145,7 @@ fn get_status(env: Env, settlement_ref: BytesN<32>) -> SettlementStatus;
 
 ## Building Contracts
 
-Contracts live in `contracts/` and compile to WebAssembly:
+Contracts live in `packages/contracts/` and compile to WebAssembly:
 
 ```bash
 # Build all contracts (optimised, required for deployment)
@@ -155,7 +155,7 @@ cargo build --target wasm32-unknown-unknown --release
 cargo build -p fluxpay-payment --target wasm32-unknown-unknown --release
 
 # Use the Stellar CLI optimiser (reduces contract WASM size)
-stellar contract build
+stellar contract optimize --wasm target/wasm32-unknown-unknown/release/fluxpay_payment.wasm
 ```
 
 Output is written to `target/wasm32-unknown-unknown/release/`.
@@ -189,14 +189,14 @@ After building with `--release`:
 ```bash
 # Deploy the payment contract
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/fluxpay_payment.wasm \
-  --source my-testnet-key \
+  --wasm target/wasm32-unknown-unknown/release/fluxpay_payment.optimized.wasm \
+  --source fluxpay-deployer \
   --network testnet
 
 # Deploy the settlement contract
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/fluxpay_settlement.wasm \
-  --source my-testnet-key \
+  --wasm target/wasm32-unknown-unknown/release/fluxpay_settlement.optimized.wasm \
+  --source fluxpay-deployer \
   --network testnet
 ```
 

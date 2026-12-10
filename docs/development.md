@@ -56,7 +56,8 @@ cd fluxpay
 ### 2. Install backend dependencies
 
 ```bash
-pnpm install
+cd packages/backend
+npm install
 ```
 
 ### 3. Configure environment variables
@@ -113,17 +114,19 @@ Copy the public key into `STELLAR_PUBLIC_KEY` in your `.env`, and retrieve the s
 ### Development (hot reload)
 
 ```bash
-pnpm dev
+cd packages/backend
+npm run dev
 ```
 
 ### Production build
 
 ```bash
-pnpm build
-pnpm start
+cd packages/backend
+npm run build
+npm start
 ```
 
-TypeScript is compiled to `dist/`. The entry point is `src/index.ts`.
+TypeScript is compiled to `packages/backend/dist/`. The entry point is `packages/backend/src/index.ts`.
 
 ---
 
@@ -154,9 +157,6 @@ cargo build --target wasm32-unknown-unknown
 
 # Build all contracts (optimised, required for deployment)
 cargo build --target wasm32-unknown-unknown --release
-
-# Build with the Stellar CLI optimiser
-stellar contract build
 ```
 
 WASM output is written to `target/wasm32-unknown-unknown/release/`.
@@ -181,7 +181,8 @@ cargo test -- --nocapture
 ### Backend tests
 
 ```bash
-pnpm test
+cd packages/backend
+npm test
 ```
 
 ---
@@ -202,8 +203,9 @@ cargo fmt               # auto-format
 **Backend (TypeScript):**
 
 ```bash
-pnpm lint
-pnpm typecheck
+cd packages/backend
+npm run lint
+npm run typecheck
 ```
 
 All checks run in CI and must pass before a pull request is merged.
@@ -215,14 +217,14 @@ All checks run in CI and must pass before a pull request is merged.
 ```bash
 # Deploy the payment contract
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/fluxpay_payment.wasm \
-  --source my-testnet-key \
+  --wasm target/wasm32-unknown-unknown/release/fluxpay_payment.optimized.wasm \
+  --source fluxpay-deployer \
   --network testnet
 
 # Deploy the settlement contract
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/fluxpay_settlement.wasm \
-  --source my-testnet-key \
+  --wasm target/wasm32-unknown-unknown/release/fluxpay_settlement.optimized.wasm \
+  --source fluxpay-deployer \
   --network testnet
 ```
 

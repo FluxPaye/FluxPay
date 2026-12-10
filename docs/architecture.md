@@ -173,44 +173,47 @@ Webhook Handler  ──validates signature──►  Message Handler
 
 ---
 
-## Planned Directory Structure
+## Directory Structure
 
 ```
 fluxpay/
-├── contracts/
-│   ├── payment/
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       └── lib.rs
-│   └── settlement/
-│       ├── Cargo.toml
-│       └── src/
-│           └── lib.rs
-├── src/
-│   ├── config/
-│   │   └── database.ts
-│   ├── models/
-│   │   ├── User.ts
-│   │   ├── Transaction.ts
-│   │   └── Wallet.ts
-│   ├── services/
-│   │   ├── StellarService.ts
-│   │   ├── ContractService.ts
-│   │   └── WhatsAppService.ts
-│   ├── handlers/
-│   │   ├── MessageHandler.ts
-│   │   └── WebhookHandler.ts
-│   ├── utils/
-│   │   └── logger.ts
-│   └── index.ts
+├── packages/
+│   ├── contracts/
+│   │   ├── payment/
+│   │   │   ├── Cargo.toml
+│   │   │   └── src/
+│   │   │       └── lib.rs
+│   │   └── settlement/
+│   │       ├── Cargo.toml
+│   │       └── src/
+│   │           └── lib.rs
+│   └── backend/
+│       ├── src/
+│       │   ├── config/
+│       │   │   └── database.ts
+│       │   ├── models/
+│       │   │   ├── User.ts
+│       │   │   ├── Transaction.ts
+│       │   │   ├── Wallet.ts
+│       │   │   └── Session.ts
+│       │   ├── services/
+│       │   │   ├── StellarService.ts
+│       │   │   ├── ContractService.ts
+│       │   │   └── WhatsAppService.ts
+│       │   ├── handlers/
+│       │   │   ├── MessageHandler.ts
+│       │   │   └── WebhookHandler.ts
+│       │   ├── utils/
+│       │   │   └── logger.ts
+│       │   └── index.ts
+│       ├── package.json
+│       └── tsconfig.json
 ├── docs/
 ├── .env.example
 ├── CONTRIBUTING.md
 ├── LICENSE
 ├── README.md
 ├── SECURITY.md
-├── package.json
-├── tsconfig.json
 └── Cargo.toml              # Workspace Cargo file for contracts
 ```
 

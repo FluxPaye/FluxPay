@@ -39,12 +39,15 @@ build/Release
 
 # Dependency directories
 node_modules/
+**/node_modules/
 jspm_packages/
 
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/
 
-# TypeScript cache
+# TypeScript compiled output
+dist
+**/dist/
 *.tsbuildinfo
 
 # Optional npm cache directory
@@ -158,6 +161,7 @@ vite.config.ts.timestamp-*
 
 # Rust / Cargo
 target/
+**/target/
 **/*.rs.bk
 Cargo.lock
 
