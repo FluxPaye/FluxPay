@@ -170,3 +170,6 @@ Cargo.lock
 
 # Internal project screening documents
 drips_wave_project_acceptance_criteria.md
+
+# Local change-notes (not part of repository history)
+CHANGES-issue-2.md
