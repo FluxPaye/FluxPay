@@ -78,14 +78,15 @@ rustup target add wasm32-unknown-unknown
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-org/fluxpay.git
+git clone https://github.com/FluxPaye/fluxpay.git
 cd fluxpay
 ```
 
 ### 2. Install dependencies
 
 ```bash
-pnpm install
+cd packages/backend
+npm install
 ```
 
 ### 3. Configure environment variables
@@ -99,7 +100,8 @@ Edit `.env` with your credentials. See `.env.example` for every required variabl
 ### 4. Build the backend
 
 ```bash
-pnpm build
+cd packages/backend
+npm run build
 ```
 
 ### 5. Build smart contracts
@@ -111,13 +113,15 @@ cargo build --target wasm32-unknown-unknown --release
 ### 6. Run the bot locally
 
 ```bash
-pnpm dev
+cd packages/backend
+npm run dev
 ```
 
 For production:
 
 ```bash
-pnpm start
+cd packages/backend
+npm start
 ```
 
 > Full setup instructions — including WhatsApp webhook configuration, MongoDB setup, and Stellar testnet account creation — are in [docs/development.md](docs/development.md).
@@ -187,36 +191,42 @@ Full flow diagrams are in [docs/payment-flows.md](docs/payment-flows.md).
 
 ```
 fluxpay/
-├── contracts/                   # Soroban smart contracts (Rust)
-│   ├── payment/                 # Payment execution contract
-│   └── settlement/              # Settlement tracking contract
-├── src/
-│   ├── config/
-│   │   └── database.ts          # MongoDB connection
-│   ├── models/
-│   │   ├── User.ts              # User schema
-│   │   ├── Transaction.ts       # Transaction schema
-│   │   └── Wallet.ts            # Wallet schema
-│   ├── services/
-│   │   ├── StellarService.ts    # Stellar RPC and transaction building
-│   │   ├── ContractService.ts   # Soroban contract invocation
-│   │   └── WhatsAppService.ts   # WhatsApp Business API integration
-│   ├── handlers/
-│   │   ├── MessageHandler.ts    # Inbound message routing
-│   │   └── WebhookHandler.ts    # WhatsApp webhook verification and dispatch
-│   ├── utils/
-│   │   └── logger.ts            # Winston logging
-│   └── index.ts                 # Application entry point
+├── packages/
+│   ├── contracts/               # Soroban smart contracts (Rust)
+│   │   ├── payment/             # Payment execution contract
+│   │   │   ├── Cargo.toml
+│   │   │   └── src/lib.rs
+│   │   └── settlement/          # Settlement tracking contract
+│   │       ├── Cargo.toml
+│   │       └── src/lib.rs
+│   └── backend/                 # Node.js / TypeScript bot and API
+│       ├── src/
+│       │   ├── config/
+│       │   │   └── database.ts  # MongoDB connection
+│       │   ├── models/
+│       │   │   ├── User.ts      # User schema
+│       │   │   ├── Wallet.ts    # Wallet schema
+│       │   │   ├── Transaction.ts # Transaction schema
+│       │   │   └── Session.ts   # Conversation state schema
+│       │   ├── services/
+│       │   │   ├── StellarService.ts   # Stellar RPC and transaction building
+│       │   │   ├── ContractService.ts  # Soroban contract invocation
+│       │   │   └── WhatsAppService.ts  # WhatsApp Business API
+│       │   ├── handlers/
+│       │   │   ├── WebhookHandler.ts   # Webhook verification and dispatch
+│       │   │   └── MessageHandler.ts   # Conversation state machine
+│       │   ├── utils/
+│       │   │   └── logger.ts    # Winston structured logging
+│       │   └── index.ts         # Application entry point
+│       ├── package.json
+│       └── tsconfig.json
 ├── docs/                        # Documentation
-├── logs/                        # Runtime log files
-├── dist/                        # Compiled JavaScript output
+├── Cargo.toml                   # Rust workspace root
 ├── .env.example
 ├── CONTRIBUTING.md
 ├── LICENSE
 ├── README.md
-├── SECURITY.md
-├── package.json
-└── tsconfig.json
+└── SECURITY.md
 ```
 
 ---
@@ -318,7 +328,7 @@ Summary of practices:
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution guide — fork/PR workflow, commit conventions, code style, and how to run checks.
 
-Good-first-issue candidates will be labelled [`good first issue`](https://github.com/your-org/fluxpay/labels/good%20first%20issue) with scoped tasks, relevant file paths, and clear acceptance criteria.
+Good-first-issue candidates will be labelled [`good first issue`](https://github.com/FluxPaye/fluxpay/labels/good%20first%20issue) with scoped tasks, relevant file paths, and clear acceptance criteria.
 
 ---
 
