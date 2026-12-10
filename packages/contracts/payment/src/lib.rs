@@ -27,6 +27,8 @@ pub enum ContractError {
     ContractPaused = 3,
     /// Payment amount must be greater than zero.
     InvalidAmount = 4,
+    /// Contract has not been initialised yet.
+    NotInitialised = 5,
 }
 
 // ── Storage keys ────────────────────────────────────────────────────────────
@@ -77,6 +79,13 @@ impl PaymentContract {
         env.storage().instance().set(&ADMIN, &admin);
         env.storage().instance().set(&PAUSED, &false);
         Ok(())
+    }
+
+    /// Alias for `init` — sets the admin address and initialises the paused
+    /// flag.  Can only be called once; subsequent calls return
+    /// `ContractError::AlreadyInitialised`.
+    pub fn initialize(env: Env, admin: Address) -> Result<(), ContractError> {
+        Self::init(env, admin)
     }
 
     /// Initiate a payment from `from` to `to`.
@@ -188,24 +197,31 @@ impl PaymentContract {
     }
 
     /// Pause the contract (admin only).
+    ///
+    /// Sets the paused flag, causing all subsequent `pay()` calls to return
+    /// `ContractError::ContractPaused` until `unpause()` is called.
+    /// Requires admin authorisation.
     pub fn pause(env: Env) -> Result<(), ContractError> {
         let admin: Address = env
             .storage()
             .instance()
             .get(&ADMIN)
-            .ok_or(ContractError::AlreadyInitialised)?;
+            .ok_or(ContractError::NotInitialised)?;
         admin.require_auth();
         env.storage().instance().set(&PAUSED, &true);
         Ok(())
     }
 
     /// Resume the contract (admin only).
+    ///
+    /// Clears the paused flag, allowing `pay()` calls to proceed again.
+    /// Requires admin authorisation.
     pub fn unpause(env: Env) -> Result<(), ContractError> {
         let admin: Address = env
             .storage()
             .instance()
             .get(&ADMIN)
-            .ok_or(ContractError::AlreadyInitialised)?;
+            .ok_or(ContractError::NotInitialised)?;
         admin.require_auth();
         env.storage().instance().set(&PAUSED, &false);
         Ok(())
@@ -435,6 +451,80 @@ mod tests {
             matches!(result, Err(Ok(ContractError::ContractPaused))),
             "expected ContractPaused, got: {:?}",
             result
+        );
+    }
+
+    // ── Pause mechanism (issue #5) ───────────────────────────────────────────
+
+    /// initialize() stores the admin and can only be called once.
+    #[test]
+    fn test_initialize_stores_admin_and_rejects_second_call() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let contract_address = env.register(PaymentContract, ());
+        let client = PaymentContractClient::new(&env, &contract_address);
+
+        // First call must succeed.
+        client.initialize(&admin);
+        assert_eq!(client.admin(), admin);
+
+        // Second call must return AlreadyInitialised.
+        let result = client.try_initialize(&admin);
+        assert!(
+            matches!(result, Err(Ok(ContractError::AlreadyInitialised))),
+            "expected AlreadyInitialised on second initialize(), got: {:?}",
+            result
+        );
+    }
+
+    /// pause() blocks pay(), unpause() restores it.
+    #[test]
+    fn test_pause_blocks_pay_and_unpause_restores_it() {
+        let (env, contract_address, sender, recipient, token) = setup();
+        let client = PaymentContractClient::new(&env, &contract_address);
+
+        // Confirm pay() works before pausing.
+        client.pay(&sender, &recipient, &token, &100);
+
+        // Pause — pay() must now be rejected.
+        client.pause();
+        let blocked = client.try_pay(&sender, &recipient, &token, &100);
+        assert!(
+            matches!(blocked, Err(Ok(ContractError::ContractPaused))),
+            "pay() must be blocked while paused, got: {:?}",
+            blocked
+        );
+
+        // Unpause — pay() must succeed again.
+        client.unpause();
+        let restored = client.try_pay(&sender, &recipient, &token, &100);
+        assert!(
+            restored.is_ok(),
+            "pay() must succeed after unpause(), got: {:?}",
+            restored
+        );
+    }
+
+    /// Non-admin callers cannot pause or unpause.
+    #[test]
+    fn test_non_admin_cannot_pause_or_unpause() {
+        let (env, contract_address, _sender, _recipient, _token) = setup();
+        let client = PaymentContractClient::new(&env, &contract_address);
+
+        // Clear all mock authorisations so no auth is satisfied.
+        env.mock_auths(&[]);
+
+        let pause_result = client.try_pause();
+        assert!(
+            pause_result.is_err(),
+            "pause() must fail for non-admin callers"
+        );
+
+        let unpause_result = client.try_unpause();
+        assert!(
+            unpause_result.is_err(),
+            "unpause() must fail for non-admin callers"
         );
     }
 }
