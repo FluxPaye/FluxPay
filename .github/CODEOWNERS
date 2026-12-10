@@ -1,0 +1,24 @@
+# CODEOWNERS
+# GitHub automatically requests a review from these owners when a pull request
+# touches the matching paths. See:
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner for everything
+* @kodegreen70
+
+# Smart contracts
+contracts/ @kodegreen70
+
+# Backend source
+src/ @kodegreen70
+
+# Documentation
+docs/ @kodegreen70
+*.md @kodegreen70
+
+# CI/CD workflows
+.github/workflows/ @kodegreen70
+
+# Security-sensitive files
+SECURITY.md @kodegreen70
+.env.example @kodegreen70
