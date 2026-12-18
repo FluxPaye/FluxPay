@@ -3,6 +3,16 @@ import crypto from 'crypto';
 import logger from '../utils/logger';
 import { MessageHandler } from './MessageHandler';
 
+// Express's `verify` callback in index.ts stores the raw request bytes here.
+// We augment the global Express namespace so TypeScript knows about it.
+declare global {
+  namespace Express {
+    interface Request {
+      rawBody?: Buffer;
+    }
+  }
+}
+
 const messageHandler = new MessageHandler();
 
 /**
@@ -72,11 +82,19 @@ export class WebhookHandler {
 
   /**
    * Verify the X-Hub-Signature-256 header on the incoming request.
+   *
+   * The HMAC is computed over the raw request bytes (req.rawBody), not over
+   * a re-serialised JSON string.  Re-serialising via JSON.stringify changes
+   * key order and whitespace, which produces a different digest and causes
+   * every legitimate request to be rejected.
+   *
+   * req.rawBody is populated by the `verify` callback passed to express.json()
+   * in index.ts.
    */
   private verifySignature(req: Request): boolean {
     const appSecret = process.env.WHATSAPP_APP_SECRET;
     if (!appSecret) {
-      // Skip verification if secret is not configured (development only).
+      // Skip verification when the secret is not configured (local dev only).
       logger.warn('WHATSAPP_APP_SECRET not set — skipping signature verification');
       return true;
     }
@@ -84,13 +102,29 @@ export class WebhookHandler {
     const signature = req.headers['x-hub-signature-256'] as string | undefined;
     if (!signature) return false;
 
+    // Reject immediately if the raw body was not captured (should not happen
+    // in production, but guards against misconfigured middleware).
+    if (!req.rawBody) {
+      logger.warn('rawBody not available — cannot verify signature');
+      return false;
+    }
+
     const expected =
       'sha256=' +
       crypto
         .createHmac('sha256', appSecret)
-        .update(JSON.stringify(req.body))
+        .update(req.rawBody)
         .digest('hex');
 
-    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+    const sigBuf = Buffer.from(signature);
+    const expBuf = Buffer.from(expected);
+
+    // timingSafeEqual throws when buffers have different lengths, so check
+    // that first.  A length mismatch is always a failure; returning false
+    // here does not introduce a timing oracle because the secret is not
+    // involved in the length comparison.
+    if (sigBuf.length !== expBuf.length) return false;
+
+    return crypto.timingSafeEqual(sigBuf, expBuf);
   }
 }
