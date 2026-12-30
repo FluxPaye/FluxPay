@@ -169,7 +169,6 @@ Cargo.lock
 .soroban/
 
 # Internal project screening documents
-drips_wave_project_acceptance_criteria.md
 
 # Local change-notes (not part of repository history)
 CHANGES-issue-2.md
@@ -179,4 +178,4 @@ CHANGES-issue-12.md
 CHANGES-issue-19-20.md
 CHANGES-issue-21.md
 CHANGES-issue-22-23.md
-CHANGES-issue-31-34.md
+CHANGES-issue-38-39.md

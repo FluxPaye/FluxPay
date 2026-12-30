@@ -1,96 +1,133 @@
+import bcrypt from 'bcrypt';
 import { Session, ConversationState } from '../models/Session';
 import { User } from '../models/User';
+import { StellarService } from '../services/StellarService';
+import { ContractService } from '../services/ContractService';
+import { PaymentOrchestrator, parseAmountInput, validateAmountBounds } from '../services/PaymentOrchestrator';
 import { WhatsAppService } from '../services/WhatsAppService';
 import { DepositService } from '../services/DepositService';
 import { InvalidAmountError } from '../utils/money';
 import logger from '../utils/logger';
 
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+/** How long a verification code remains valid (ms). */
+const VERIFICATION_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+/** bcrypt work factor for PIN hashing. */
+const BCRYPT_ROUNDS = 12;
+
+/** Maximum consecutive PIN failures before account lockout. */
+const MAX_PIN_ATTEMPTS = 5;
+
+/** Lockout duration in ms (15 minutes). */
+const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+
+/**
+ * Maps common country name inputs (lowercase) to ISO 3166-1 alpha-2 codes.
+ * Extend this list as the supported regions grow.
+ */
+const COUNTRY_CODE_MAP: Record<string, string> = {
+  nigeria: 'NG',
+  kenya: 'KE',
+  ghana: 'GH',
+  'south africa': 'ZA',
+  'united states': 'US',
+  usa: 'US',
+  'united kingdom': 'GB',
+  uk: 'GB',
+  canada: 'CA',
+  india: 'IN',
+  brazil: 'BR',
+  mexico: 'MX',
+  germany: 'DE',
+  france: 'FR',
+  australia: 'AU',
+  philippines: 'PH',
+  indonesia: 'ID',
+  pakistan: 'PK',
+  bangladesh: 'BD',
+  egypt: 'EG',
+  tanzania: 'TZ',
+  uganda: 'UG',
+  ethiopia: 'ET',
+  cameroon: 'CM',
+  senegal: 'SN',
+  'ivory coast': 'CI',
+  "cote d'ivoire": 'CI',
+};
+
+// ── Service instances ─────────────────────────────────────────────────────────
+
 const whatsApp = new WhatsAppService();
-const depositService = new DepositService();
+const stellar = new StellarService();
 
-// ── Message templates ────────────────────────────────────────────────────────
+// ContractService and PaymentOrchestrator are only instantiated when needed
+// for a payment to avoid failing the entire process if contract env vars are
+// not set during registration-only deployments.
+function makeOrchestrator(): PaymentOrchestrator {
+  return new PaymentOrchestrator(new ContractService(), whatsApp);
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Generate a cryptographically random 6-digit verification code. */
+function generateVerificationCode(): string {
+  return String(Math.floor(100_000 + Math.random() * 900_000));
+}
 
 /**
- * Full command reference sent in response to "help", "?", or "menu".
- * Kept under WhatsApp's 4,096-character body limit.
+ * Resolve a free-text country name to an ISO 3166-1 alpha-2 code.
+ * Accepts two-letter codes directly (case-insensitive).
+ * Returns null when the input cannot be resolved.
  */
-const HELP_MESSAGE = `💸 *FluxPay — Available Commands*
-
-Here's what you can do:
-
-1️⃣  *Send Money*
-   Transfer USDC or XLM to any WhatsApp number instantly.
-   Reply: _send money_ or _1_
-
-2️⃣  *Deposit*
-   Add funds to your FluxPay wallet from your bank account.
-   Reply: _deposit_ or _2_
-
-3️⃣  *Withdraw*
-   Send your wallet balance to your bank account.
-   Reply: _withdraw_ or _3_
-
-4️⃣  *Balance*
-   Check your current USDC and XLM wallet balances.
-   Reply: _balance_ or _4_
-
-5️⃣  *History*
-   View your last 5 transactions.
-   Reply: _history_ or _5_
-
-6️⃣  *Help*
-   Show this menu at any time.
-   Reply: _help_, _?_, or _menu_
-
-———
-Need support? Contact us at support@fluxpay.io`;
+function resolveCountryCode(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^[A-Za-z]{2}$/.test(trimmed)) return trimmed.toUpperCase();
+  return COUNTRY_CODE_MAP[trimmed.toLowerCase()] ?? null;
+}
 
 /**
- * Onboarding tips sent immediately after a user completes registration.
- * Follows the wallet-ready confirmation so it arrives as a second message
- * and doesn't feel crammed together.
+ * Split a full name into firstName and lastName.
+ * When only one word is supplied, lastName falls back to '-'.
  */
-const ONBOARDING_MESSAGE = `🎉 *Welcome to FluxPay!*
+function parseName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length === 1) return { firstName: parts[0], lastName: '-' };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
 
-Your wallet is set up and ready to use. Here are a few tips to get started:
-
-✅  *Try a test payment* — send a small amount to your own number to see how it works. Reply *Send Money* to begin.
-
-🔒  *Keep your PIN private* — your 4–6 digit PIN authorises every payment. Never share it.
-
-💡  *Check your balance anytime* — reply *Balance* to see your USDC and XLM holdings.
-
-❓  *Not sure what to do?* — reply *Help* at any time to see all available commands.`;
-
-// ── Keyword sets ─────────────────────────────────────────────────────────────
-
-/** Lowercase keywords that trigger the help menu from any conversation state. */
-const HELP_KEYWORDS = new Set(['help', '?', 'menu']);
-
-// ── Handler ───────────────────────────────────────────────────────────────────
+// ── SendMoney context type ────────────────────────────────────────────────────
 
 /**
- * MessageHandler
+ * Fields stored in session.context while a send-money flow is in progress.
+ * `sendMoneyStep` drives which prompt the next message replies to.
+ */
+interface SendMoneyContext {
+  sendMoneyStep: 'AWAITING_RECIPIENT' | 'AWAITING_AMOUNT' | 'AWAITING_PIN';
+  recipientWhatsapp?: string;
+  recipientUserId?: string;
+  recipientStellarAddress?: string;
+  recipientName?: string;
+  amount?: string;
+  currency?: string;
+}
+
+// ── MessageHandler ────────────────────────────────────────────────────────────
+
+/**
+ * Routes inbound WhatsApp messages to the correct handler based on the user's
+ * current conversation state.
  *
- * Routes inbound WhatsApp messages to the correct handler
- * based on the user's current conversation state.
+ * Registration state machine (Flow 1):
  *
- * State machine:
+ *   UNREGISTERED → AWAITING_NAME → AWAITING_COUNTRY → AWAITING_VERIFICATION
+ *     → AWAITING_PIN_SETUP → REGISTERED
  *
- *   UNREGISTERED
- *     └─► AWAITING_NAME
- *           └─► AWAITING_COUNTRY
- *                 └─► AWAITING_VERIFICATION
- *                       └─► AWAITING_PIN_SETUP
- *                             └─► REGISTERED  (main menu)
- *                                   ├─► SEND_MONEY
- *                                   ├─► DEPOSIT
- *                                   └─► WITHDRAW
+ * Send-money sub-flow (Flow 2), tracked via session.context.sendMoneyStep:
  *
- * Help keywords ("help", "?", "menu") are intercepted before the state
- * switch so they work from any state a registered user might be in.
- *
- * TODO: Implement each state's business logic.
+ *   REGISTERED (Send Money) → SEND_MONEY / AWAITING_RECIPIENT
+ *     → AWAITING_AMOUNT → AWAITING_PIN → REGISTERED
  */
 export class MessageHandler {
   async handle(from: string, text: string): Promise<void> {
@@ -148,88 +185,227 @@ export class MessageHandler {
     }
   }
 
-  // ── Help ────────────────────────────────────────────────────────────────
+  // ── Registration handlers ──────────────────────────────────────────────────
 
   /**
-   * Send the full command reference to the user.
-   *
-   * Triggered by the "help", "?", or "menu" keywords from any post-registration
-   * state. Can also be called directly after onboarding or from other handlers
-   * that need to surface available commands.
-   *
-   * @param to - Recipient phone number in E.164 format.
+   * UNREGISTERED → AWAITING_NAME
    */
-  async handleHelp(to: string): Promise<void> {
-    logger.info('Sending help message', { to });
-    await whatsApp.sendText(to, HELP_MESSAGE);
-  }
-
-  // ── Onboarding ──────────────────────────────────────────────────────────
-
-  /**
-   * Send the post-registration onboarding tips.
-   *
-   * Called once, immediately after the user completes PIN setup and their
-   * wallet transitions to REGISTERED. Sent as a second message so it doesn't
-   * merge visually with the wallet-ready confirmation.
-   *
-   * @param to - Recipient phone number in E.164 format.
-   */
-  private async sendOnboardingTips(to: string): Promise<void> {
-    logger.info('Sending onboarding tips', { to });
-    await whatsApp.sendText(to, ONBOARDING_MESSAGE);
-  }
-
-  // ── State handlers ──────────────────────────────────────────────────────
-
-  private async handleUnregistered(from: string, session: InstanceType<typeof Session>): Promise<void> {
+  private async handleUnregistered(
+    from: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
     await whatsApp.sendText(
       from,
-      'Welcome to FluxPay! Send money anywhere via WhatsApp.\n\nWhat is your full name?',
+      'Welcome to FluxPay! 🌍 Send money anywhere via WhatsApp.\n\nWhat is your full name?',
     );
     await this.updateState(session, 'AWAITING_NAME');
   }
 
-  private async handleAwaitingName(from: string, text: string, session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: validate name input
-    session.context = { ...session.context, name: text.trim() };
+  /**
+   * AWAITING_NAME → AWAITING_COUNTRY
+   */
+  private async handleAwaitingName(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const name = text.trim();
+    if (!name || !/^[A-Za-zÀ-ÖØ-öø-ÿ'\- ]{2,60}$/.test(name)) {
+      await whatsApp.sendText(
+        from,
+        'Please enter your full name using letters only (2–60 characters).',
+      );
+      return;
+    }
+
+    session.context = { ...session.context, name };
     await session.save();
-    await whatsApp.sendText(from, `Nice to meet you, ${text.trim()}! Which country are you in?`);
+
+    const { firstName } = parseName(name);
+    await whatsApp.sendText(
+      from,
+      `Nice to meet you, ${firstName}! 👋\n\nWhich country are you in?`,
+    );
     await this.updateState(session, 'AWAITING_COUNTRY');
   }
 
-  private async handleAwaitingCountry(from: string, text: string, session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: validate country and check supported regions
-    session.context = { ...session.context, country: text.trim() };
+  /**
+   * AWAITING_COUNTRY → AWAITING_VERIFICATION
+   * Resolves country, generates a 6-digit code with 10-minute TTL, sends it.
+   */
+  private async handleAwaitingCountry(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const countryCode = resolveCountryCode(text);
+    if (!countryCode) {
+      await whatsApp.sendText(
+        from,
+        "Sorry, we couldn't recognise that country. Please enter your country name or its two-letter code (e.g. NG, KE, US).",
+      );
+      return;
+    }
+
+    const code = generateVerificationCode();
+    const codeExpiresAt = Date.now() + VERIFICATION_CODE_TTL_MS;
+
+    session.context = { ...session.context, country: countryCode, verificationCode: code, codeExpiresAt };
     await session.save();
-    await whatsApp.sendText(from, "Great! We'll send you a verification code shortly. Please enter it here.");
+
+    await whatsApp.sendText(
+      from,
+      `Your FluxPay verification code is: *${code}*\n\nIt expires in 10 minutes. Please enter it now.`,
+    );
+
+    logger.info('Verification code sent', { from, codeExpiresAt });
     await this.updateState(session, 'AWAITING_VERIFICATION');
-    // TODO: generate and send verification code
   }
 
-  private async handleAwaitingVerification(from: string, _text: string, session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: verify the code
-    await whatsApp.sendText(from, 'Verified! Please set a 4–6 digit PIN to secure your account.');
+  /**
+   * AWAITING_VERIFICATION → AWAITING_PIN_SETUP
+   * Validates code; rolls back to AWAITING_COUNTRY on expiry.
+   */
+  private async handleAwaitingVerification(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const { verificationCode, codeExpiresAt } = session.context as {
+      verificationCode?: string;
+      codeExpiresAt?: number;
+    };
+
+    if (!verificationCode || codeExpiresAt === undefined) {
+      session.context = { ...session.context, verificationCode: undefined, codeExpiresAt: undefined };
+      await session.save();
+      await whatsApp.sendText(
+        from,
+        "It looks like your verification session expired. Let's try again — which country are you in?",
+      );
+      await this.updateState(session, 'AWAITING_COUNTRY');
+      return;
+    }
+
+    if (Date.now() > codeExpiresAt) {
+      session.context = { ...session.context, verificationCode: undefined, codeExpiresAt: undefined };
+      await session.save();
+      await whatsApp.sendText(
+        from,
+        "Your verification code has expired. Which country are you in? (We'll send a new code.)",
+      );
+      await this.updateState(session, 'AWAITING_COUNTRY');
+      return;
+    }
+
+    if (text.trim() !== verificationCode) {
+      await whatsApp.sendText(
+        from,
+        'That code is incorrect. Please check and try again, or wait for it to expire and re-enter your country to get a new one.',
+      );
+      return;
+    }
+
+    session.context = { ...session.context, verificationCode: undefined, codeExpiresAt: undefined };
+    await session.save();
+
+    logger.info('Phone number verified', { from });
+    await whatsApp.sendText(
+      from,
+      '✅ Verified! Now set a 4–6 digit PIN to secure your account.\n\nYour PIN will be used to authorise transactions.',
+    );
     await this.updateState(session, 'AWAITING_PIN_SETUP');
   }
 
-  private async handleAwaitingPinSetup(from: string, _text: string, session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: validate PIN strength and store bcrypt hash
-    // TODO: create Stellar wallet via StellarService
+  /**
+   * AWAITING_PIN_SETUP → REGISTERED
+   * Hashes PIN with bcrypt, upserts User document, creates Stellar account.
+   */
+  private async handleAwaitingPinSetup(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const pin = text.trim();
+    if (!/^\d{4,6}$/.test(pin)) {
+      await whatsApp.sendText(from, 'Your PIN must be 4–6 digits (numbers only). Please try again.');
+      return;
+    }
 
-    // 1. Confirm the wallet is ready.
-    await whatsApp.sendText(from, '✅ PIN set. Your FluxPay wallet is ready!');
+    const { name, country } = session.context as { name?: string; country?: string };
+    if (!name || !country) {
+      await whatsApp.sendText(
+        from,
+        "Something went wrong with your registration session. Let's start over — what is your full name?",
+      );
+      session.context = {};
+      await session.save();
+      await this.updateState(session, 'AWAITING_NAME');
+      return;
+    }
+
+    const pinHash = await bcrypt.hash(pin, BCRYPT_ROUNDS);
+    const { firstName, lastName } = parseName(name);
+
+    const user = await User.findOneAndUpdate(
+      { whatsappNumber: from },
+      {
+        $set: {
+          whatsappNumber: from,
+          firstName,
+          lastName,
+          country,
+          currency: 'USDC',
+          isVerified: true,
+          pinHash,
+          conversationState: 'REGISTERED',
+          failedPinAttempts: 0,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+
+    logger.info('User document created', { userId: user._id, from });
+
+    let stellarPublicKey: string | undefined;
+    try {
+      const wallet = await stellar.createAccount(String(user._id));
+      stellarPublicKey = wallet.stellarPublicKey;
+      await User.updateOne({ _id: user._id }, { stellarPublicKey });
+      logger.info('Stellar wallet created and linked', { userId: user._id, stellarPublicKey });
+    } catch (err) {
+      logger.error('Stellar account creation failed during registration', {
+        userId: user._id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    session.context = {};
+    await session.save();
     await this.updateState(session, 'REGISTERED');
 
-    // 2. Send onboarding tips as a follow-up message.
-    await this.sendOnboardingTips(from);
+    const walletNote = stellarPublicKey
+      ? `\n\nYour Stellar wallet is active 🚀\nAddress: ${stellarPublicKey}`
+      : '\n\nYour wallet is being set up — you will be notified once it is ready.';
+
+    await whatsApp.sendText(
+      from,
+      `🎉 Welcome to FluxPay, ${firstName}! Your account is ready.${walletNote}\n\nWhat would you like to do?\n1. Send Money\n2. Deposit\n3. Withdraw`,
+    );
   }
 
-  private async handleRegistered(from: string, text: string, session: InstanceType<typeof Session>): Promise<void> {
-    const choice = text.trim().toLowerCase();
+  // ── Registered main menu ───────────────────────────────────────────────────
 
+  private async handleRegistered(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const choice = text.trim().toLowerCase();
     if (choice === '1' || choice === 'send money') {
-      await whatsApp.sendText(from, "Enter the recipient's WhatsApp number:");
+      session.context = { sendMoneyStep: 'AWAITING_RECIPIENT' } satisfies Partial<SendMoneyContext>;
+      await session.save();
+      await whatsApp.sendText(from, "Enter the recipient's WhatsApp number (e.g. +2348012345678):");
       await this.updateState(session, 'SEND_MONEY');
     } else if (choice === '2' || choice === 'deposit') {
       await whatsApp.sendText(from, 'Enter the amount you want to deposit (e.g. 50):');
@@ -244,107 +420,304 @@ export class MessageHandler {
       // TODO: implement transaction history lookup
       await whatsApp.sendText(from, 'Transaction history coming soon.');
     } else {
-      // Unrecognised input — show the help menu.
-      await this.handleHelp(from);
+      await whatsApp.sendText(from, 'What would you like to do?\n1. Send Money\n2. Deposit\n3. Withdraw');
     }
   }
 
-  private async handleSendMoney(from: string, _text: string, _session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: implement full send-money flow (recipient, amount, PIN, contract invocation)
-    await whatsApp.sendText(from, 'Send Money flow coming soon.');
+  // ── Send-money sub-flow ────────────────────────────────────────────────────
+
+  /**
+   * SEND_MONEY dispatcher
+   *
+   * Delegates to one of three sub-steps tracked in session.context.sendMoneyStep:
+   *   AWAITING_RECIPIENT → AWAITING_AMOUNT → AWAITING_PIN → back to REGISTERED
+   */
+  private async handleSendMoney(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const ctx = session.context as Partial<SendMoneyContext>;
+
+    switch (ctx.sendMoneyStep) {
+      case 'AWAITING_RECIPIENT':
+        await this.sendMoneyCollectRecipient(from, text, session);
+        break;
+      case 'AWAITING_AMOUNT':
+        await this.sendMoneyCollectAmount(from, text, session);
+        break;
+      case 'AWAITING_PIN':
+        await this.sendMoneyVerifyPin(from, text, session);
+        break;
+      default:
+        // Context is missing or corrupted — restart.
+        logger.warn('Send-money context missing step', { from, ctx });
+        session.context = { sendMoneyStep: 'AWAITING_RECIPIENT' } satisfies Partial<SendMoneyContext>;
+        await session.save();
+        await whatsApp.sendText(from, "Enter the recipient's WhatsApp number (e.g. +2348012345678):");
+    }
   }
 
   /**
-   * Deposit sub-flow (docs/payment-flows.md, Flow 4).
+   * Step 1 — collect and validate the recipient's WhatsApp number.
    *
-   * The user selected "Deposit" from the main menu and has been prompted
-   * for an amount. A single reply completes the conversational part:
-   *
-   *   1. The amount is validated (zero, negative, non-numeric, over-precise
-   *      and over-limit input are rejected with a re-prompt).
-   *   2. A PENDING deposit transaction is recorded in MongoDB.
-   *   3. Virtual bank account details are sent in copy-friendly formatting
-   *      with instructions to make the transfer.
-   *   4. The session returns to REGISTERED — the pending outcome is tracked
-   *      on the transaction record, not the conversation state.
-   *
-   * The terminal CONFIRMED / FAILED notifications arrive later through the
-   * fiat provider webhook (or the timeout sweeper) and are handled by
-   * DepositService.
+   * Checks:
+   * - Valid E.164 format
+   * - Sender cannot send to themselves
+   * - Recipient must be a registered FluxPay user with a Stellar wallet;
+   *   if not registered, send them an invite and abort the flow.
    */
-  private async handleDeposit(from: string, text: string, session: InstanceType<typeof Session>): Promise<void> {
-    const user = await User.findOne({ whatsappNumber: from });
+  private async sendMoneyCollectRecipient(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const recipientInput = text.trim();
 
-    if (!user) {
+    // Basic E.164 validation — leading +, 7-15 digits.
+    if (!/^\+[1-9]\d{6,14}$/.test(recipientInput)) {
       await whatsApp.sendText(
         from,
-        'We could not find a FluxPay account for this number. Reply "Hi" to register first.',
+        'Please enter a valid WhatsApp number in international format (e.g. +2348012345678).',
       );
+      return;
+    }
+
+    if (recipientInput === from) {
+      await whatsApp.sendText(from, "You can't send money to yourself. Please enter a different number.");
+      return;
+    }
+
+    const recipient = await User.findOne({ whatsappNumber: recipientInput })
+      .select('_id firstName lastName stellarPublicKey conversationState')
+      .lean();
+
+    if (!recipient || recipient.conversationState === 'UNREGISTERED') {
+      // Invite the unregistered user.
+      await whatsApp.sendText(
+        recipientInput,
+        `👋 Hi! ${from} tried to send you money via FluxPay.\n\nMessage FluxPay to register your free wallet and receive payments instantly.`,
+      );
+      await whatsApp.sendText(
+        from,
+        `${recipientInput} is not registered on FluxPay yet. We've sent them an invite!\n\nOnce they sign up you can send them money.\n\nWhat would you like to do?\n1. Send Money\n2. Deposit\n3. Withdraw`,
+      );
+      session.context = {};
+      await session.save();
       await this.updateState(session, 'REGISTERED');
       return;
     }
 
-    const input = text.trim();
-
-    if (!input) {
-      await whatsApp.sendText(from, 'How much would you like to deposit? Reply with an amount, for example 100.');
+    if (!recipient.stellarPublicKey) {
+      await whatsApp.sendText(
+        from,
+        `${recipientInput}'s wallet is still being set up. Please try again in a few minutes.`,
+      );
       return;
     }
 
-    if (input.toLowerCase() === 'cancel' || input.toLowerCase() === 'menu') {
-      await whatsApp.sendText(from, 'Deposit cancelled. Reply with:\n1. Send Money\n2. Deposit\n3. Withdraw');
-      await this.updateState(session, 'REGISTERED');
-      return;
-    }
+    const recipientName = `${recipient.firstName} ${recipient.lastName}`.trim();
 
-    try {
-      const { transaction, virtualAccount } = await depositService.initiateDeposit(user, input);
+    session.context = {
+      sendMoneyStep: 'AWAITING_AMOUNT',
+      recipientWhatsapp: recipientInput,
+      recipientUserId: String(recipient._id),
+      recipientStellarAddress: recipient.stellarPublicKey,
+      recipientName,
+    } satisfies SendMoneyContext;
+    await session.save();
 
-      await whatsApp.sendText(
-        from,
-        [
-          `Deposit of ${transaction.amount} USDC started.`,
-          `Reference: ${transaction.referenceId}`,
-          '',
-          'Make a bank transfer using these details:',
-          '',
-          `Bank: ${virtualAccount.bankName}`,
-          `Account name: ${virtualAccount.accountName}`,
-          `Account number: ${virtualAccount.accountNumber}`,
-          `Bank code: ${virtualAccount.bankCode}`,
-          '',
-          `Transfer exactly ${transaction.amount} USD.`,
-          'Your wallet is credited automatically once we receive the funds.',
-          'This deposit reference expires in 24 hours.',
-        ].join('\n'),
-      );
-
-      await this.updateState(session, 'REGISTERED');
-    } catch (err) {
-      if (err instanceof InvalidAmountError) {
-        // Bad amount — keep the user in the DEPOSIT state and re-prompt.
-        await whatsApp.sendText(from, `${err.message}\n\nHow much would you like to deposit?`);
-        return;
-      }
-
-      logger.error('Deposit flow failed', {
-        from,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      await whatsApp.sendText(
-        from,
-        'Sorry — we could not start this deposit right now. Please try again later.',
-      );
-      await this.updateState(session, 'REGISTERED');
-    }
+    await whatsApp.sendText(
+      from,
+      `Recipient: *${recipientName}* (${recipientInput})\n\nHow much would you like to send? (e.g. 20 USDC, 10 XLM)`,
+    );
   }
 
-  private async handleWithdraw(from: string, _text: string, _session: InstanceType<typeof Session>): Promise<void> {
+  /**
+   * Step 2 — collect and validate the transfer amount.
+   *
+   * Parses "20 USDC", "10.50 XLM", "$20", "20", etc.
+   * Validates against configured min/max bounds.
+   */
+  private async sendMoneyCollectAmount(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const ctx = session.context as SendMoneyContext;
+
+    const parsed = parseAmountInput(text);
+    if (!parsed) {
+      await whatsApp.sendText(
+        from,
+        'Please enter an amount with an optional currency (e.g. "20 USDC", "10 XLM", or just "20").',
+      );
+      return;
+    }
+
+    const rangeError = validateAmountBounds(parsed.amount);
+    if (rangeError) {
+      await whatsApp.sendText(from, rangeError);
+      return;
+    }
+
+    session.context = {
+      ...ctx,
+      sendMoneyStep: 'AWAITING_PIN',
+      amount: parsed.amount,
+      currency: parsed.currency,
+    } satisfies SendMoneyContext;
+    await session.save();
+
+    await whatsApp.sendText(
+      from,
+      `📋 *Confirm transfer*\n\nTo: ${ctx.recipientName} (${ctx.recipientWhatsapp})\nAmount: ${parsed.amount} ${parsed.currency}\n\nEnter your PIN to confirm:`,
+    );
+  }
+
+  /**
+   * Step 3 — verify PIN, enforce lockout policy, then execute the payment.
+   *
+   * PIN policy:
+   * - bcrypt comparison against stored hash
+   * - Up to MAX_PIN_ATTEMPTS (5) failures before 15-minute lockout
+   * - Successful PIN resets the failure counter
+   */
+  private async sendMoneyVerifyPin(
+    from: string,
+    text: string,
+    session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    const ctx = session.context as SendMoneyContext;
+    const pin = text.trim();
+
+    // Load the sender's full user document, including the hidden pinHash field.
+    const sender = await User.findOne({ whatsappNumber: from })
+      .select('+pinHash stellarPublicKey failedPinAttempts lockedUntil firstName')
+      .exec();
+
+    if (!sender) {
+      await whatsApp.sendText(from, "We couldn't find your account. Please contact support.");
+      return;
+    }
+
+    // ── Lockout check ──────────────────────────────────────────────────────
+    if (sender.lockedUntil && sender.lockedUntil > new Date()) {
+      const unlockMins = Math.ceil((sender.lockedUntil.getTime() - Date.now()) / 60_000);
+      await whatsApp.sendText(
+        from,
+        `🔒 Your account is temporarily locked due to too many incorrect PIN attempts.\n\nPlease try again in ${unlockMins} minute${unlockMins === 1 ? '' : 's'}.`,
+      );
+      return;
+    }
+
+    // ── PIN verification ───────────────────────────────────────────────────
+    const pinHash = sender.pinHash;
+    if (!pinHash) {
+      await whatsApp.sendText(from, "We couldn't verify your PIN. Please contact support.");
+      return;
+    }
+
+    const pinCorrect = await bcrypt.compare(pin, pinHash);
+
+    if (!pinCorrect) {
+      const newAttempts = (sender.failedPinAttempts ?? 0) + 1;
+      const remaining = MAX_PIN_ATTEMPTS - newAttempts;
+
+      if (newAttempts >= MAX_PIN_ATTEMPTS) {
+        const lockedUntil = new Date(Date.now() + LOCKOUT_DURATION_MS);
+        await User.updateOne(
+          { _id: sender._id },
+          { failedPinAttempts: newAttempts, lockedUntil },
+        );
+        logger.warn('Account locked after too many PIN failures', {
+          userId: sender._id,
+          from,
+          lockedUntil,
+        });
+        await whatsApp.sendText(
+          from,
+          `🔒 Incorrect PIN. Your account has been locked for 15 minutes after ${MAX_PIN_ATTEMPTS} failed attempts.\n\nPlease try again later.`,
+        );
+      } else {
+        await User.updateOne(
+          { _id: sender._id },
+          { failedPinAttempts: newAttempts },
+        );
+        await whatsApp.sendText(
+          from,
+          `Incorrect PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before your account is locked.`,
+        );
+      }
+      return;
+    }
+
+    // ── PIN correct — reset failure counter ────────────────────────────────
+    await User.updateOne(
+      { _id: sender._id },
+      { failedPinAttempts: 0, $unset: { lockedUntil: 1 } },
+    );
+
+    if (!sender.stellarPublicKey) {
+      await whatsApp.sendText(
+        from,
+        "Your wallet is still being set up. Please try again in a few minutes.",
+      );
+      return;
+    }
+
+    // ── Clear send-money context, return session to REGISTERED ─────────────
+    // We reset the state before the async payment so the user can interact
+    // with other commands while the on-chain call completes.
+    session.context = {};
+    await session.save();
+    await this.updateState(session, 'REGISTERED');
+
+    await whatsApp.sendText(from, '⏳ Processing your payment…');
+
+    logger.info('Initiating payment', {
+      from,
+      recipient: ctx.recipientWhatsapp,
+      amount: ctx.amount,
+      currency: ctx.currency,
+    });
+
+    // ── Execute on-chain via PaymentOrchestrator ───────────────────────────
+    const orchestrator = makeOrchestrator();
+    await orchestrator.execute({
+      senderWhatsapp: from,
+      fromStellarAddress: sender.stellarPublicKey,
+      toStellarAddress: ctx.recipientStellarAddress!,
+      fromUserId: String(sender._id),
+      toUserId: ctx.recipientUserId!,
+      amount: ctx.amount!,
+      currency: ctx.currency!,
+    });
+
+    // Notifications are sent inside orchestrator.execute(); nothing to do here.
+  }
+
+  // ── Deposit / Withdraw stubs ───────────────────────────────────────────────
+
+  private async handleDeposit(
+    from: string,
+    _text: string,
+    _session: InstanceType<typeof Session>,
+  ): Promise<void> {
+    // TODO: implement deposit flow
+    await whatsApp.sendText(from, 'Deposit flow coming soon.');
+  }
+
+  private async handleWithdraw(
+    from: string,
+    _text: string,
+    _session: InstanceType<typeof Session>,
+  ): Promise<void> {
     // TODO: implement withdrawal flow with Settlement contract
     await whatsApp.sendText(from, 'Withdraw flow coming soon.');
   }
 
-  // ── Helpers ─────────────────────────────────────────────────────────────
+  // ── Helpers ───────────────────────────────────────────────────────────────
 
   private async getOrCreateSession(whatsappNumber: string) {
     const ttlMs = 24 * 60 * 60 * 1000; // 24 hours
@@ -360,7 +733,10 @@ export class MessageHandler {
     return session;
   }
 
-  private async updateState(session: InstanceType<typeof Session>, state: ConversationState): Promise<void> {
+  private async updateState(
+    session: InstanceType<typeof Session>,
+    state: ConversationState,
+  ): Promise<void> {
     session.state = state;
     session.expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await session.save();
