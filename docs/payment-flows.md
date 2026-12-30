@@ -162,22 +162,60 @@ User  ──  "Deposit"  ──────────────────�
                                                            │
 User  ──  "$100"  ────────────────────────────────► Message Handler
                                                            │
-                                                     "Enter your bank account number"
+                                                     amount validated (zero, negative,
+                                                     non-numeric and over-limit input
+                                                     are re-prompted)
                                                            │
-User  ──  provides bank details  ─────────────────► Message Handler
+                                                     DepositService.initiateDeposit
+                                                     │
+                                                     Transaction created (type deposit,
+                                                     status PENDING, reference dep_…)
+                                                     │
+                                                     FiatProviderService provisions a
+                                                     virtual bank account (provider API,
+                                                     or mock details on testnet)
                                                            │
-                                                     enters PIN
+                                                     virtual account details sent with
+                                                     copy-friendly formatting + transfer
+                                                     instructions
                                                            │
-                                                     Fiat Provider receives deposit request
-                                                     User instructed to transfer to virtual account
+                                                     session returns to REGISTERED — the
+                                                     pending outcome is tracked on the
+                                                     transaction record
                                                            │
-                                                     Fiat Provider confirms receipt ──► backend webhook
+User  makes bank transfer ──► Fiat Provider
                                                            │
-                                                     ContractService mints / credits USDC
-                                                     to user Stellar wallet
+Fiat Provider ── POST /webhook/fiat (deposit.confirmed)
                                                            │
-                                                     "✅ $100 deposited. USDC credited."
+                                                     DepositService.confirmDeposit
+                                                     │
+                                                     USDC credited to the user's wallet
+                                                     via the Payment Contract (skipped
+                                                     in mock/testnet mode)
+                                                     │
+                                                     Transaction status → CONFIRMED
+                                                     │
+                              "Your deposit of 100.00 USDC is confirmed… Reference: dep_…" ◄┘
 ```
+
+**Implementation notes:**
+
+- Amount validation lives in `src/utils/money.ts` (`parseAmount`). It accepts
+  currency decoration (`$`, `usd`) and grouping commas, and rejects zero,
+  negative, non-numeric, >2-decimal, and over-limit input with a
+  user-facing re-prompt while the user stays in the `DEPOSIT` state.
+- The deposit reference (`dep_` + 16 hex chars) is generated before any
+  external call; the PENDING transaction record is created first so every
+  attempt is auditable, and provisioning failures mark it FAILED.
+- The virtual account details shown to the user (bank, account name,
+  account number, bank code) are persisted on the transaction's
+  `bankDetails` sub-document for reconciliation.
+- Provider failure webhooks (`deposit.failed`) and the timeout sweeper
+  (every 5 minutes; virtual account lifetime `DEPOSIT_TIMEOUT_HOURS`,
+  default 24) mark the deposit FAILED and notify the user with the
+  `deposit_failed` template.
+- Both terminal outcomes reset any lingering `DEPOSIT` session state to
+  `REGISTERED`, so no user is left stuck inside the sub-flow.
 
 > Exact deposit mechanics depend on the fiat provider integration. This flow will be updated when a provider is selected.
 

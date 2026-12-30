@@ -1,8 +1,12 @@
 import { Session, ConversationState } from '../models/Session';
+import { User } from '../models/User';
 import { WhatsAppService } from '../services/WhatsAppService';
+import { DepositService } from '../services/DepositService';
+import { InvalidAmountError } from '../utils/money';
 import logger from '../utils/logger';
 
 const whatsApp = new WhatsAppService();
+const depositService = new DepositService();
 
 // ── Message templates ────────────────────────────────────────────────────────
 
@@ -250,9 +254,89 @@ export class MessageHandler {
     await whatsApp.sendText(from, 'Send Money flow coming soon.');
   }
 
-  private async handleDeposit(from: string, _text: string, _session: InstanceType<typeof Session>): Promise<void> {
-    // TODO: implement deposit flow
-    await whatsApp.sendText(from, 'Deposit flow coming soon.');
+  /**
+   * Deposit sub-flow (docs/payment-flows.md, Flow 4).
+   *
+   * The user selected "Deposit" from the main menu and has been prompted
+   * for an amount. A single reply completes the conversational part:
+   *
+   *   1. The amount is validated (zero, negative, non-numeric, over-precise
+   *      and over-limit input are rejected with a re-prompt).
+   *   2. A PENDING deposit transaction is recorded in MongoDB.
+   *   3. Virtual bank account details are sent in copy-friendly formatting
+   *      with instructions to make the transfer.
+   *   4. The session returns to REGISTERED — the pending outcome is tracked
+   *      on the transaction record, not the conversation state.
+   *
+   * The terminal CONFIRMED / FAILED notifications arrive later through the
+   * fiat provider webhook (or the timeout sweeper) and are handled by
+   * DepositService.
+   */
+  private async handleDeposit(from: string, text: string, session: InstanceType<typeof Session>): Promise<void> {
+    const user = await User.findOne({ whatsappNumber: from });
+
+    if (!user) {
+      await whatsApp.sendText(
+        from,
+        'We could not find a FluxPay account for this number. Reply "Hi" to register first.',
+      );
+      await this.updateState(session, 'REGISTERED');
+      return;
+    }
+
+    const input = text.trim();
+
+    if (!input) {
+      await whatsApp.sendText(from, 'How much would you like to deposit? Reply with an amount, for example 100.');
+      return;
+    }
+
+    if (input.toLowerCase() === 'cancel' || input.toLowerCase() === 'menu') {
+      await whatsApp.sendText(from, 'Deposit cancelled. Reply with:\n1. Send Money\n2. Deposit\n3. Withdraw');
+      await this.updateState(session, 'REGISTERED');
+      return;
+    }
+
+    try {
+      const { transaction, virtualAccount } = await depositService.initiateDeposit(user, input);
+
+      await whatsApp.sendText(
+        from,
+        [
+          `Deposit of ${transaction.amount} USDC started.`,
+          `Reference: ${transaction.referenceId}`,
+          '',
+          'Make a bank transfer using these details:',
+          '',
+          `Bank: ${virtualAccount.bankName}`,
+          `Account name: ${virtualAccount.accountName}`,
+          `Account number: ${virtualAccount.accountNumber}`,
+          `Bank code: ${virtualAccount.bankCode}`,
+          '',
+          `Transfer exactly ${transaction.amount} USD.`,
+          'Your wallet is credited automatically once we receive the funds.',
+          'This deposit reference expires in 24 hours.',
+        ].join('\n'),
+      );
+
+      await this.updateState(session, 'REGISTERED');
+    } catch (err) {
+      if (err instanceof InvalidAmountError) {
+        // Bad amount — keep the user in the DEPOSIT state and re-prompt.
+        await whatsApp.sendText(from, `${err.message}\n\nHow much would you like to deposit?`);
+        return;
+      }
+
+      logger.error('Deposit flow failed', {
+        from,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await whatsApp.sendText(
+        from,
+        'Sorry — we could not start this deposit right now. Please try again later.',
+      );
+      await this.updateState(session, 'REGISTERED');
+    }
   }
 
   private async handleWithdraw(from: string, _text: string, _session: InstanceType<typeof Session>): Promise<void> {

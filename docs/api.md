@@ -71,7 +71,31 @@ WhatsApp webhook verification. Called by Meta when you save your webhook URL in 
 
 Receives incoming WhatsApp messages and status updates from Meta.
 
-**Headers:** `X-Hub-Signature-256` — HMAC-SHA256 signature; verified against `WHATSAPP_WEBHOOK_VERIFY_TOKEN`.
+**Headers:** `X-Hub-Signature-256` — HMAC-SHA256 signature; verified against `WHATSAPP_APP_SECRET`.
+
+#### `POST /webhook/fiat`
+
+Receives deposit outcome callbacks from the fiat provider. The handler resolves the referenced deposit transaction, credits USDC to the user's wallet when on-chain credit is configured, sends the `deposit_confirmed` or `deposit_failed` WhatsApp template to the user, and closes the conversation state.
+
+**Headers:** `X-Fiat-Signature` — `sha256=<hex>` HMAC-SHA256 over the raw request bytes, verified against `FIAT_PROVIDER_WEBHOOK_SECRET`.
+
+**Request body:**
+
+```json
+{
+  "event": "deposit.confirmed",
+  "reference": "dep_1a2b3c4d5e6f7080",
+  "reason": "optional failure description — used with deposit.failed"
+}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `event` | string | Yes | `deposit.confirmed` or `deposit.failed` |
+| `reference` | string | Yes | FluxPay deposit reference shown to the user |
+| `reason` | string | No | Failure reason for `deposit.failed`; logged server-side |
+
+**Response:** `200 OK` immediately; the deposit is resolved asynchronously. Unknown references and replays of already-terminal deposits are logged and ignored (idempotent).
 
 ---
 
@@ -299,6 +323,57 @@ Get the status of a fiat settlement obligation.
 
 ---
 
+### Notifications (WhatsApp templates)
+
+Payment notifications are delivered as pre-approved WhatsApp template
+messages covering payments and deposit outcomes; all four are fully specified
+in [whatsapp-templates.md](whatsapp-templates.md).
+
+#### `payment_sent_confirmation` — sent to the sender
+
+Body: `Your payment of {{1}} {{2}} to {{3}} has been confirmed. Transaction reference: {{4}}. Keep this reference for any support enquiry.`
+
+| Placeholder | Parameter | Type | Description |
+|---|---|---|---|
+| `{{1}}` | `amount` | string | Decimal amount, e.g. `20.00` |
+| `{{2}}` | `currency` | string | Asset code: `USDC` or `XLM` |
+| `{{3}}` | `recipientName` | string | Recipient's display name |
+| `{{4}}` | `txReference` | string | FluxPay payment ref or Stellar tx hash |
+
+#### `payment_received_notification` — sent to the recipient
+
+Body: `You have received {{1}} {{2}} from {{3}}. It is now available in your FluxPay wallet.`
+
+| Placeholder | Parameter | Type | Description |
+|---|---|---|---|
+| `{{1}}` | `amount` | string | Decimal amount, e.g. `20.00` |
+| `{{2}}` | `currency` | string | Asset code: `USDC` or `XLM` |
+| `{{3}}` | `senderName` | string | Sender's display name |
+
+#### `deposit_confirmed` — sent when a deposit is credited
+
+Body: `Your deposit of {{1}} {{2}} is confirmed and has been credited to your FluxPay wallet. Reference: {{3}}.`
+
+| Placeholder | Parameter | Type | Description |
+|---|---|---|---|
+| `{{1}}` | `amount` | string | Decimal amount, e.g. `100.00` |
+| `{{2}}` | `currency` | string | Asset code (`USDC`) |
+| `{{3}}` | `reference` | string | FluxPay deposit reference (`dep_…`) |
+
+#### `deposit_failed` — sent when a deposit fails or times out
+
+Body: `We could not confirm your deposit of {{1}} {{2}}. Reference: {{3}}. If you already transferred funds, please contact support with this reference.`
+
+| Placeholder | Parameter | Type | Description |
+|---|---|---|---|
+| `{{1}}` | `amount` | string | Decimal amount, e.g. `100.00` |
+| `{{2}}` | `currency` | string | Asset code (`USDC`) |
+| `{{3}}` | `reference` | string | FluxPay deposit reference (`dep_…`) |
+
+Template names and language are configurable via `WHATSAPP_TEMPLATE_PAYMENT_SENT`, `WHATSAPP_TEMPLATE_PAYMENT_RECEIVED`, `WHATSAPP_TEMPLATE_DEPOSIT_CONFIRMED`, `WHATSAPP_TEMPLATE_DEPOSIT_FAILED`, and `WHATSAPP_TEMPLATE_LANGUAGE` (defaults: the names above and `en_US`).
+
+---
+
 ## Rate Limiting
 
 Rate limits will apply per authenticated account. Headers will follow standard conventions:
@@ -316,3 +391,4 @@ X-RateLimit-Reset: 1700000000
 - [Payment flows](payment-flows.md) — user journey diagrams for each scenario
 - [Smart contracts](smart-contracts.md) — Soroban contract functions the API invokes
 - [Architecture](architecture.md) — how the API layer fits into the overall system
+- [WhatsApp templates](whatsapp-templates.md) — approved Meta message templates for payment notifications

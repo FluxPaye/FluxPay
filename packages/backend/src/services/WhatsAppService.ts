@@ -12,6 +12,47 @@ const MAX_RETRIES = 3;
 /** Base delay in ms before the first retry (doubles on each attempt). */
 const RETRY_BASE_DELAY_MS = 500;
 
+/**
+ * Name of the approved Meta template sent to the SENDER once a payment is
+ * confirmed on Stellar. See docs/whatsapp-templates.md.
+ * Body: "Your payment of {{1}} {{2}} to {{3}} has been confirmed.
+ *        Transaction reference: {{4}}."
+ */
+const TEMPLATE_PAYMENT_SENT =
+  process.env.WHATSAPP_TEMPLATE_PAYMENT_SENT ?? 'payment_sent_confirmation';
+
+/**
+ * Name of the approved Meta template sent to the RECIPIENT once a payment is
+ * confirmed on Stellar. See docs/whatsapp-templates.md.
+ * Body: "You have received {{1}} {{2}} from {{3}}. It is now available in
+ *        your FluxPay wallet."
+ */
+const TEMPLATE_PAYMENT_RECEIVED =
+  process.env.WHATSAPP_TEMPLATE_PAYMENT_RECEIVED ?? 'payment_received_notification';
+
+/** BCP-47 language code the templates were registered under. */
+const TEMPLATE_LANGUAGE =
+  process.env.WHATSAPP_TEMPLATE_LANGUAGE ?? 'en_US';
+
+/**
+ * Name of the approved Meta template sent to a user when a deposit is
+ * confirmed and credited. See docs/whatsapp-templates.md.
+ * Body: "Your deposit of {{1}} {{2}} is confirmed and has been credited to
+ *        your FluxPay wallet. Reference: {{3}}."
+ */
+const TEMPLATE_DEPOSIT_CONFIRMED =
+  process.env.WHATSAPP_TEMPLATE_DEPOSIT_CONFIRMED ?? 'deposit_confirmed';
+
+/**
+ * Name of the approved Meta template sent to a user when a deposit fails
+ * or times out. See docs/whatsapp-templates.md.
+ * Body: "We could not confirm your deposit of {{1}} {{2}}. Reference: {{3}}.
+ *        If you already transferred funds, please contact support with
+ *        this reference."
+ */
+const TEMPLATE_DEPOSIT_FAILED =
+  process.env.WHATSAPP_TEMPLATE_DEPOSIT_FAILED ?? 'deposit_failed';
+
 // ── Payload types ─────────────────────────────────────────────────────────────
 
 /** A single row inside a list section. */
@@ -46,6 +87,50 @@ export interface TemplateParam {
   type: 'text';
   /** The substitution value. */
   text: string;
+}
+
+/**
+ * Parameters for the `payment_sent_confirmation` template (sent to the
+ * sender). Placeholder order in the template body is amount, currency,
+ * recipient name, transaction reference — the mapping below must match it.
+ */
+export interface PaymentConfirmationParams {
+  /** Display name of the payment recipient. */
+  recipientName: string;
+  /** Decimal amount as a string, e.g. `"20.00"`. */
+  amount: string;
+  /** Asset code, e.g. `USDC` or `XLM`. */
+  currency: string;
+  /** Transaction reference — FluxPay payment ref or Stellar tx hash. */
+  txReference: string;
+}
+
+/**
+ * Parameters for the `payment_received_notification` template (sent to the
+ * recipient). Placeholder order in the template body is amount, currency,
+ * sender name — the mapping below must match it.
+ */
+export interface PaymentReceivedParams {
+  /** Display name of the payment sender. */
+  senderName: string;
+  /** Decimal amount as a string, e.g. `"20.00"`. */
+  amount: string;
+  /** Asset code, e.g. `USDC` or `XLM`. */
+  currency: string;
+}
+
+/**
+ * Parameters for the `deposit_confirmed` and `deposit_failed` templates.
+ * Placeholder order in both template bodies is amount, currency,
+ * reference — the mapping below must match it.
+ */
+export interface DepositOutcomeParams {
+  /** Decimal amount as a string, e.g. `"100.00"`. */
+  amount: string;
+  /** Asset code, e.g. `USDC` or `XLM`. */
+  currency: string;
+  /** FluxPay deposit reference (`dep_…`). */
+  reference: string;
 }
 
 /** Successful response shape returned by the Meta Messages API. */
@@ -280,7 +365,189 @@ export class WhatsAppService {
     await this.post(payload, 'sendTemplate', to);
   }
 
+  /**
+   * Notify the SENDER that their payment was confirmed on Stellar, using the
+   * approved `payment_sent_confirmation` utility template. Because this is a
+   * template message it may be sent outside the 24-hour customer-service
+   * window — confirmation is asynchronous and may land hours after the
+   * sender's last message.
+   *
+   * Template body (docs/whatsapp-templates.md):
+   *   "Your payment of {{1}} {{2}} to {{3}} has been confirmed.
+   *    Transaction reference: {{4}}."
+   *
+   * @param to     - Sender's phone number in E.164 format
+   * @param params - Amount, currency, recipient name and transaction reference
+   */
+  async sendPaymentConfirmation(
+    to: string,
+    params: PaymentConfirmationParams
+  ): Promise<void> {
+    const bodyParams = this.requireBodyParams(
+      'sendPaymentConfirmation',
+      to,
+      params.amount,
+      params.currency,
+      params.recipientName,
+      params.txReference
+    );
+
+    logger.info('WhatsAppService.sendPaymentConfirmation', {
+      to,
+      template: TEMPLATE_PAYMENT_SENT,
+      txReference: bodyParams[3],
+    });
+
+    await this.sendTemplate(
+      to,
+      TEMPLATE_PAYMENT_SENT,
+      TEMPLATE_LANGUAGE,
+      bodyParams.map((text) => ({ type: 'text' as const, text }))
+    );
+  }
+
+  /**
+   * Notify the RECIPIENT that an incoming payment was confirmed on Stellar,
+   * using the approved `payment_received_notification` utility template.
+   * Safe to send outside the 24-hour window for the same reason as above.
+   *
+   * Template body (docs/whatsapp-templates.md):
+   *   "You have received {{1}} {{2}} from {{3}}. It is now available in your
+   *    FluxPay wallet."
+   *
+   * @param to     - Recipient's phone number in E.164 format
+   * @param params - Amount, currency and sender name
+   */
+  async sendPaymentReceived(
+    to: string,
+    params: PaymentReceivedParams
+  ): Promise<void> {
+    const bodyParams = this.requireBodyParams(
+      'sendPaymentReceived',
+      to,
+      params.amount,
+      params.currency,
+      params.senderName
+    );
+
+    logger.info('WhatsAppService.sendPaymentReceived', {
+      to,
+      template: TEMPLATE_PAYMENT_RECEIVED,
+    });
+
+    await this.sendTemplate(
+      to,
+      TEMPLATE_PAYMENT_RECEIVED,
+      TEMPLATE_LANGUAGE,
+      bodyParams.map((text) => ({ type: 'text' as const, text }))
+    );
+  }
+
+  /**
+   * Notify a user that their fiat deposit was confirmed and credited to
+   * their FluxPay wallet, using the approved `deposit_confirmed` utility
+   * template. Confirmation is asynchronous — the provider webhook may land
+   * well outside the 24-hour messaging window — so a template is required.
+   *
+   * Template body (docs/whatsapp-templates.md):
+   *   "Your deposit of {{1}} {{2}} is confirmed and has been credited to
+   *    your FluxPay wallet. Reference: {{3}}."
+   *
+   * @param to     - User's phone number in E.164 format
+   * @param params - Amount, currency and deposit reference
+   */
+  async sendDepositConfirmed(
+    to: string,
+    params: DepositOutcomeParams
+  ): Promise<void> {
+    const bodyParams = this.requireBodyParams(
+      'sendDepositConfirmed',
+      to,
+      params.amount,
+      params.currency,
+      params.reference
+    );
+
+    logger.info('WhatsAppService.sendDepositConfirmed', {
+      to,
+      template: TEMPLATE_DEPOSIT_CONFIRMED,
+      reference: bodyParams[2],
+    });
+
+    await this.sendTemplate(
+      to,
+      TEMPLATE_DEPOSIT_CONFIRMED,
+      TEMPLATE_LANGUAGE,
+      bodyParams.map((text) => ({ type: 'text' as const, text }))
+    );
+  }
+
+  /**
+   * Notify a user that their deposit failed or timed out, using the
+   * approved `deposit_failed` utility template. The failure reason is
+   * logged server-side but is not sent to the user; support reconciles
+   * individual cases with the reference.
+   *
+   * Template body (docs/whatsapp-templates.md):
+   *   "We could not confirm your deposit of {{1}} {{2}}. Reference: {{3}}.
+   *    If you already transferred funds, please contact support with this
+   *    reference."
+   *
+   * @param to     - User's phone number in E.164 format
+   * @param params - Amount, currency and deposit reference
+   */
+  async sendDepositFailed(
+    to: string,
+    params: DepositOutcomeParams
+  ): Promise<void> {
+    const bodyParams = this.requireBodyParams(
+      'sendDepositFailed',
+      to,
+      params.amount,
+      params.currency,
+      params.reference
+    );
+
+    logger.info('WhatsAppService.sendDepositFailed', {
+      to,
+      template: TEMPLATE_DEPOSIT_FAILED,
+      reference: bodyParams[2],
+    });
+
+    await this.sendTemplate(
+      to,
+      TEMPLATE_DEPOSIT_FAILED,
+      TEMPLATE_LANGUAGE,
+      bodyParams.map((text) => ({ type: 'text' as const, text }))
+    );
+  }
+
   // ── Private helpers ─────────────────────────────────────────────────────────
+
+  /**
+   * Validates ordered template body parameters: every value must be a
+   * present, non-whitespace string. Returns the trimmed values in the order
+   * given. A missing parameter would make Meta reject the send with error
+   * code 132000 ("param mismatch"), so it is caught here with a clearer
+   * message before any HTTP call is made.
+   */
+  private requireBodyParams(
+    method: string,
+    to: string,
+    ...values: string[]
+  ): string[] {
+    return values.map((value, index) => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        const msg =
+          `WhatsAppService.${method}: missing or empty body parameter ` +
+          `#${index + 1} for template send (to: ${to})`;
+        logger.error(msg);
+        throw new Error(msg);
+      }
+      return trimmed;
+    });
+  }
 
   /**
    * POST a payload to the Messages API with automatic retry on 5xx responses.
