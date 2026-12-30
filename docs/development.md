@@ -279,3 +279,64 @@ stellar keys fund my-testnet-key --network testnet
 - [WhatsApp Cloud API documentation](https://developers.facebook.com/docs/whatsapp/cloud-api)
 - [Rust book](https://doc.rust-lang.org/book/)
 - [Mongoose documentation](https://mongoosejs.com/docs/)
+
+---
+
+## Versioning Policy
+
+FluxPay uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+(`MAJOR.MINOR.PATCH`) for all versioned components: the backend package
+(`packages/backend/package.json`) and both Soroban contracts
+(`packages/contracts/*/Cargo.toml`).
+
+### When to bump each component
+
+| Component | Bump when |
+|---|---|
+| **MAJOR** | A breaking change is introduced: a contract interface change that invalidates existing on-chain state, a backward-incompatible API change, or a database migration that cannot be run without downtime |
+| **MINOR** | New user-facing functionality is added in a backward-compatible way: new bot command, new contract entrypoint, new API endpoint |
+| **PATCH** | Backward-compatible bug fixes, security patches, dependency updates with no behavior change, documentation corrections |
+
+All three packages share the same version number and are bumped together on
+every release. If only one package changes, bump all of them anyway — keeping
+them in sync makes it easy to identify which release a user is running.
+
+### Keeping the changelog current
+
+Every pull request that adds or changes user-facing behaviour **must** update
+the `[Unreleased]` section in [`CHANGELOG.md`](../CHANGELOG.md). Use the
+appropriate category:
+
+| Category | Use for |
+|---|---|
+| `Added` | New features |
+| `Changed` | Changes to existing behavior |
+| `Deprecated` | Features that will be removed in a future release |
+| `Removed` | Features removed in this release |
+| `Fixed` | Bug fixes |
+| `Security` | Vulnerability fixes — always include the CVE identifier if one exists |
+
+### Tagging a release
+
+1. Agree on the new version number following the rules above.
+2. Update the version field in `packages/backend/package.json` and in both
+   `packages/contracts/*/Cargo.toml`.
+3. In `CHANGELOG.md`:
+   - Rename `[Unreleased]` to `[X.Y.Z] — YYYY-MM-DD`.
+   - Add a new empty `[Unreleased]` section at the top.
+   - Update the comparison links at the bottom of the file.
+4. Commit with:
+   ```
+   chore(release): bump version to X.Y.Z
+   ```
+5. Create an annotated Git tag and push it:
+   ```bash
+   git tag -a vX.Y.Z -m "Release vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+6. Create a GitHub Release from the tag and paste the changelog section for
+   that version into the release notes.
+
+> **Pre-1.0 note:** While the project is at `0.x.y`, minor-version bumps
+> (`0.MINOR.0`) may contain breaking changes. This will be called out
+> explicitly in the changelog entry and release notes.
