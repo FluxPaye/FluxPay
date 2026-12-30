@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import { connectDatabase } from './config/database';
 import { WebhookHandler } from './handlers/WebhookHandler';
+import { FiatWebhookHandler } from './handlers/FiatWebhookHandler';
+import { DepositService } from './services/DepositService';
 import logger from './utils/logger';
 
 const app = express();
@@ -29,6 +31,13 @@ const webhookHandler = new WebhookHandler();
 app.get('/webhook', (req, res) => webhookHandler.verify(req, res));
 app.post('/webhook', (req, res) => webhookHandler.handle(req, res));
 
+// ── Fiat provider webhook ────────────────────────────────────────────────────
+
+const fiatWebhookHandler = new FiatWebhookHandler();
+const depositService = new DepositService();
+
+app.post('/webhook/fiat', (req, res) => fiatWebhookHandler.handle(req, res));
+
 // ── Start ────────────────────────────────────────────────────────────────────
 
 async function start(): Promise<void> {
@@ -37,16 +46,20 @@ async function start(): Promise<void> {
     app.listen(port, () => {
       logger.info(`FluxPay backend listening on port ${port}`);
     });
+
+    // Fail PENDING deposits whose virtual account lifetime has passed and
+    // notify their users. Runs every 5 minutes.
+    const sweeper = depositService.startSweeper();
+
+    process.on('SIGTERM', () => {
+      logger.info('SIGTERM received — shutting down');
+      clearInterval(sweeper);
+      process.exit(0);
+    });
   } catch (error) {
     logger.error('Failed to start server', { error });
     process.exit(1);
   }
 }
-
-// Graceful shutdown
-process.on('SIGTERM', () => {
-  logger.info('SIGTERM received — shutting down');
-  process.exit(0);
-});
 
 start();
