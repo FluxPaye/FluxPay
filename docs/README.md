@@ -9,6 +9,7 @@ This folder contains the technical documentation for FluxPay — a cross-border 
 | [smart-contracts.md](smart-contracts.md) | Contract architecture, planned Soroban interfaces, deployment information |
 | [payment-flows.md](payment-flows.md) | End-to-end WhatsApp user journeys — registration, send money, deposit, withdrawal |
 | [api.md](api.md) | REST API reference — endpoints, request/response shapes, error codes |
+| [whatsapp-templates.md](whatsapp-templates.md) | Approved Meta message templates for payment notifications — designs, registration payloads |
 
 ## Root-level documents
 

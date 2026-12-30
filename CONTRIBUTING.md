@@ -14,6 +14,7 @@ Please read this document before opening issues or submitting pull requests.
   - [Reporting Bugs](#reporting-bugs)
   - [Proposing Changes](#proposing-changes)
   - [Submitting a Pull Request](#submitting-a-pull-request)
+- [Updating the Changelog](#updating-the-changelog)
 - [Running Checks](#running-checks)
 - [Commit Message Guidelines](#commit-message-guidelines)
 - [Code Style](#code-style)
@@ -77,6 +78,46 @@ Small fixes (typos, documentation, obvious bugs) can go straight to a pull reque
    - Why it is needed
    - How to test it
    - Relevant issue numbers (`Closes #123`)
+
+---
+
+## Updating the Changelog
+
+**Any pull request that adds or changes user-facing behaviour must include an
+update to the `[Unreleased]` section of [`CHANGELOG.md`](CHANGELOG.md).**
+
+This applies to new features, bug fixes, security patches, breaking changes,
+and deprecations. It does not apply to purely internal changes with no
+observable effect (e.g. renaming a local variable, reorganising test helpers).
+
+### How to update it
+
+1. Open `CHANGELOG.md`.
+2. Under `## [Unreleased]`, find or add the appropriate category:
+   `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`.
+3. Add a concise bullet describing what changed and why it matters to a user
+   or integrator. Use plain language — imagine reading it after the fact
+   without knowing the PR context.
+
+**Good example:**
+```
+### Fixed
+- WhatsApp webhook handler now returns HTTP 200 before processing the message
+  payload, preventing Meta's delivery retry storm on slow responses.
+```
+
+**Too vague:**
+```
+### Fixed
+- Fixed a bug in the webhook handler.
+```
+
+4. Include the changelog diff in your pull request alongside the code change.
+   A PR that changes user-facing behaviour without a changelog update will be
+   asked to add one before it is merged.
+
+For the versioning policy and release tagging process, see
+[docs/development.md § Versioning Policy](docs/development.md#versioning-policy).
 
 ---
 

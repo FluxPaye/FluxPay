@@ -5,6 +5,8 @@ import { StellarService } from '../services/StellarService';
 import { ContractService } from '../services/ContractService';
 import { PaymentOrchestrator, parseAmountInput, validateAmountBounds } from '../services/PaymentOrchestrator';
 import { WhatsAppService } from '../services/WhatsAppService';
+import { DepositService } from '../services/DepositService';
+import { InvalidAmountError } from '../utils/money';
 import logger from '../utils/logger';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -130,8 +132,24 @@ interface SendMoneyContext {
 export class MessageHandler {
   async handle(from: string, text: string): Promise<void> {
     const session = await this.getOrCreateSession(from);
+    const normalised = text.trim().toLowerCase();
 
     logger.info('Handling message', { from, state: session.state, text });
+
+    // Global help intercept: respond from any state except the registration
+    // funnel (where the user hasn't finished setting up their account yet, so
+    // the full command list would be misleading).
+    const isInRegistrationFunnel =
+      session.state === 'UNREGISTERED' ||
+      session.state === 'AWAITING_NAME' ||
+      session.state === 'AWAITING_COUNTRY' ||
+      session.state === 'AWAITING_VERIFICATION' ||
+      session.state === 'AWAITING_PIN_SETUP';
+
+    if (HELP_KEYWORDS.has(normalised) && !isInRegistrationFunnel) {
+      await this.handleHelp(from);
+      return;
+    }
 
     switch (session.state) {
       case 'UNREGISTERED':
@@ -395,6 +413,12 @@ export class MessageHandler {
     } else if (choice === '3' || choice === 'withdraw') {
       await whatsApp.sendText(from, 'Enter the amount you want to withdraw:');
       await this.updateState(session, 'WITHDRAW');
+    } else if (choice === '4' || choice === 'balance') {
+      // TODO: implement balance lookup via StellarService
+      await whatsApp.sendText(from, 'Balance lookup coming soon.');
+    } else if (choice === '5' || choice === 'history') {
+      // TODO: implement transaction history lookup
+      await whatsApp.sendText(from, 'Transaction history coming soon.');
     } else {
       await whatsApp.sendText(from, 'What would you like to do?\n1. Send Money\n2. Deposit\n3. Withdraw');
     }
